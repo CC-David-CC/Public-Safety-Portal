@@ -1,0 +1,3 @@
+GRANT SELECT ON portal.place_offer,portal.place_decision,portal.available_place,portal.intake_place,portal.incident_place TO :"police_role";
+GRANT INSERT ON portal.place_offer,portal.place_decision,portal.intake_place TO :"police_role";
+GRANT EXECUTE ON FUNCTION portal.manager_store_sites(text) TO :"police_role";

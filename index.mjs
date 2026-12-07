@@ -12,9 +12,9 @@ export function mount(host) {
   root.innerHTML = `<header><p class="eyebrow">PUBLIC SAFETY</p><h1>Community report</h1><p>Send information to a participating public safety team. Your receipt code is private; save it to check for updates.</p></header>
   <output aria-live="polite" data-role="status"></output>
   <section data-role="entry"><h2>Choose a destination</h2><label>Agency destination<select name="destination" required></select></label>
-  <form data-action="submit-intake"><label>What happened?<input name="title" maxlength="160" required></label><label>Where did it happen?<input name="location" maxlength="240"></label><label>Tell us what you know<textarea name="statement" maxlength="4000" rows="5" required></textarea></label>
+  <form data-action="submit-intake"><label>What happened?<input name="title" maxlength="160" required></label><label data-role="place-picker" hidden>Mapped place<select name="place"><option value="">Choose a place</option></select></label><label>Where did it happen?<input name="location" maxlength="240"></label><label>Tell us what you know<textarea name="statement" maxlength="4000" rows="5" required></textarea></label>
   <label>Display name (optional)<input name="display_label" maxlength="120"></label><label>Attach a photo or PDF (optional)<input name="attachment" type="file" accept="image/jpeg,image/png,application/pdf"></label><button type="button" data-action="choose-file">Choose from WebOS Files</button><span data-role="picked-file"></span><button type="submit">Send report</button></form></section>
-  ${!guest?'<section><h2>Your reports</h2><button type="button" data-action="my-intakes">Refresh my reports</button><div data-role="my-intakes"></div></section>':""}
+  ${!guest?'<section data-role="share-site" hidden><h2>Share a store location</h2><form data-action="offer-place"><label>Your mapped store<select name="site"></select></label><button>Offer name and coordinates to the selected public destination</button></form></section><section><h2>Your reports</h2><button type="button" data-action="my-intakes">Refresh my reports</button><div data-role="my-intakes"></div></section>':""}
   <section><h2>Check a receipt</h2><form data-action="lookup"><label>Intake ID<input name="intake" required></label><label>Private receipt code<input name="receipt_code" autocomplete="off" required></label><button type="submit">Check status</button></form></section>
   <section data-role="receipt-view" hidden></section>`;
   const status = root.querySelector('[data-role="status"]');
@@ -36,9 +36,32 @@ export function mount(host) {
     if (result?.error) throw Error(result.error);
     return result;
   }
+  let sites=[];
+  async function loadPlaces() {
+    const dest=destination.value, [exercise,slug]=dest.split("|");
+    const picker=form('[data-role="place-picker"]');
+    if (!picker) return;
+    picker.hidden=true;
+    picker.querySelector("select").replaceChildren(new Option("Choose a place",""));
+    if (!exercise || !slug) return;
+    const rows=await request("places",{exercise,destination:slug});
+    if (destination.value!==dest || disposed) return;
+    picker.querySelector("select").replaceChildren(new Option("Choose a place",""),...rows.map(p=>new Option(p.label+" · "+p.latitude+", "+p.longitude,p.id)));
+    picker.hidden=!rows.length;
+  }
+  destination.addEventListener("change",()=>loadPlaces().catch(error=>{status.textContent=error.message}),{signal:controller.signal});
   async function loadDestinations() {
     const rows = await request("destinations");
     destination.innerHTML = rows.map((row) => `<option value="${esc(row.exercise)}|${esc(row.slug)}">${esc(row.label)} · ${esc(row.mode)}</option>`).join("");
+    if (rows.length) {
+      await loadPlaces();
+      if (!guest) {
+        sites=await request("managed-places");
+        const share=form('[data-role="share-site"]');
+        share.querySelector("select").replaceChildren(...sites.map((site,i)=>new Option(site.label,i)));
+        share.hidden=!sites.length;
+      }
+    }
     if (!rows.length) { form('[data-role="entry"]').innerHTML = "<h2>No public intake destination is currently available.</h2>"; }
   }
   async function filePayload(file) {
@@ -57,18 +80,24 @@ export function mount(host) {
     const f=event.target; if(!(f instanceof HTMLFormElement)) return;
     event.preventDefault(); status.textContent="";
     try {
-      if(f.dataset.action==="submit-intake") {
+      if(f.dataset.action==="offer-place") {
+        const [exercise,dest]=destination.value.split("|");
+        await request("offer-place",{exercise,destination:dest,...sites[Number(f.elements.site.value)]});
+        status.textContent="Store location offered for dispatch review.";
+      } else if(f.dataset.action==="submit-intake") {
         const [exercise,dest]=destination.value.split("|");
         let attachment = picked;
         const local = f.elements.attachment.files?.[0]; if(local) attachment=await filePayload(local);
         const mutationKey="portal.pending."+exercise;
-        const fingerprint=JSON.stringify([dest,f.elements.title.value,f.elements.location.value,f.elements.statement.value,f.elements.display_label.value,attachment?.sha256]);
+        const identity=[dest,f.elements.title.value,f.elements.location.value,f.elements.statement.value,f.elements.display_label.value,attachment?.sha256];
+        if (f.elements.place.value) identity.push(f.elements.place.value);
+        const fingerprint=JSON.stringify(identity);
         let stored=guest ? JSON.parse(sessionStorage.getItem(mutationKey) || "null") : null;
         if(stored && stored.fingerprint!==fingerprint) stored=null;
         const mutation=stored ? stored.mutation : uuid();
         const receipt_code=guest ? (stored?.receipt_code ?? code()) : undefined;
         if(guest&&!stored) sessionStorage.setItem(mutationKey,JSON.stringify({fingerprint,mutation,receipt_code}));
-        const result=await request("submit",{exercise,destination:dest,title:f.elements.title.value,location:f.elements.location.value,statement:f.elements.statement.value,display_label:f.elements.display_label.value,mutation,receipt_code,attachment});
+        const result=await request("submit",{exercise,destination:dest,place:f.elements.place.value,title:f.elements.title.value,location:f.elements.location.value,statement:f.elements.statement.value,display_label:f.elements.display_label.value,mutation,receipt_code,attachment});
         const privateCode=result.receipt_code||receipt_code;
         const data={id:result.id,state:"received",submitted_at:new Date().toISOString(),followups:[]};
         renderReceipt(data,privateCode,exercise); status.textContent="Report received. Save your private receipt code.";

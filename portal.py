@@ -99,6 +99,29 @@ def portal(db, subject, operation, request):
     subject = subject if isinstance(subject, str) and subject else None
     with db.transaction():
       with db.cursor(row_factory=tuple_row) as cur:
+        if operation == "managed-places":
+            if not subject: raise PortalForbidden("Sign in to share a mapped store.")
+            cur.execute("SELECT * FROM portal.manager_store_sites(%s) ORDER BY label",(subject,))
+            return [dict(business=str(b),portfolio=str(p),book=k,property=v,revision=r,label=n) for b,p,k,v,r,n,lat,lon in cur.fetchall()]
+        if operation == "offer-place":
+            if not subject: raise PortalForbidden("Sign in to share a mapped store.")
+            ex,dest=_uuid(request,"exercise"),_text(request,"destination",40,True)
+            cur.execute("""INSERT INTO portal.place_offer(exercise,destination,business,portfolio,book,property,revision,label,latitude,longitude,manager)
+                SELECT d.exercise,d.slug,s.business,s.portfolio,s.book,s.property,s.revision,s.label,s.latitude,s.longitude,%s
+                FROM portal.manager_store_sites(%s) s JOIN portal.destination d ON d.exercise=%s AND d.slug=%s AND d.enabled
+                WHERE (s.business,s.portfolio,s.book,s.property,s.revision)=(%s,%s,%s,%s,%s)
+                ON CONFLICT DO NOTHING RETURNING id""",
+                (subject,subject,ex,dest,_uuid(request,"business"),_uuid(request,"portfolio"),_text(request,"book",200,True),
+                _text(request,"property",200,True),_text(request,"revision",200,True)))
+            if not cur.fetchone():
+                cur.execute("""SELECT 1 FROM portal.place_offer WHERE (exercise,destination,manager,business,portfolio,book,property,revision)
+                  =(%s,%s,%s,%s,%s,%s,%s,%s)""",(ex,dest,subject,request["business"],request["portfolio"],request["book"],request["property"],request["revision"]))
+                if not cur.fetchone(): raise PortalConflict("Reopen the saved store and its current property revision.")
+            return {"offered":True}
+        if operation == "places":
+            cur.execute("""SELECT id,label,latitude,longitude FROM portal.available_place
+                WHERE exercise=%s AND destination=%s ORDER BY label,id""",(_uuid(request,"exercise"),_text(request,"destination",40,True)))
+            return [dict(id=str(i),label=n,latitude=str(lat),longitude=str(lon)) for i,n,lat,lon in cur.fetchall()]
         if operation == "destinations":
             cur.execute("""SELECT d.exercise,d.slug,d.label,a.mode FROM portal.destination d JOIN police.agency a USING(exercise)
               WHERE d.enabled AND NOT EXISTS (SELECT 1 FROM portal.producer p WHERE p.exercise=d.exercise AND p.source=d.slug) ORDER BY a.mode,d.label""")
@@ -111,6 +134,8 @@ def portal(db, subject, operation, request):
             attachment = _attachment(request, subject)
             data = {"exercise":exercise,"destination":destination,"source":source,"title":title,"location":location,"statement":statement,
                     "recipient":subject,"attachment_sha256":attachment[2].hex() if attachment else None}
+            place = _uuid(request,"place") if request.get("place") else None
+            if place: data["place"] = place
             digest = _json_digest(data)
             cur.execute("SELECT 1 FROM portal.destination WHERE exercise=%s AND slug=%s AND enabled AND NOT EXISTS (SELECT 1 FROM portal.producer p WHERE p.exercise=portal.destination.exercise AND p.source=portal.destination.slug)",(exercise,destination))
             if not cur.fetchone(): raise PortalNotFound("This intake destination is unavailable")
@@ -126,6 +151,11 @@ def portal(db, subject, operation, request):
                     token_row=cur.fetchone()
                     if not token_row or not hmac.compare_digest(token_row[0],_hash(code.encode())): raise PortalForbidden("Receipt code does not match this submission")
                 return {"id":str(prior[0]),"receipt_code":code,"replayed":True}
+            if place:
+                cur.execute("SELECT label FROM portal.available_place WHERE (exercise,destination,id)=(%s,%s,%s)",(exercise,destination,place))
+                chosen=cur.fetchone()
+                if not chosen: raise PortalConflict("Choose a current mapped place in this destination.")
+                if not location: location=chosen[0]
             code = None
             if subject is None:
                 code = request.get("receipt_code") or _token()
@@ -134,6 +164,7 @@ def portal(db, subject, operation, request):
             cur.execute("""INSERT INTO police.intake(exercise,id,recipient,display_label,title,location,statement,source,mutation,payload_sha256)
               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
               (exercise,intake,subject,_text(request,"display_label",120) or ("Registered resident" if subject else "Anonymous"),title,location,statement,source,mutation,digest))
+            if place: cur.execute("INSERT INTO portal.intake_place VALUES (%s,%s,%s)",(exercise,intake,place))
             if code: cur.execute("INSERT INTO portal.receipt(exercise,intake,token_sha256) VALUES(%s,%s,%s)",(exercise,intake,_hash(code.encode())))
             if attachment:
                 cur.execute("""INSERT INTO portal.attachment(exercise,intake,filename,mime,sha256,content,source_path,source_sha256,uploaded_by)
