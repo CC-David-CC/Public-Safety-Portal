@@ -12,6 +12,7 @@ export function mount(host) {
   <section data-role="entry"><h2>Choose a destination</h2><label>Agency destination<select name="destination" required></select></label>
   <form data-action="submit-intake"><label>What happened?<input name="title" maxlength="160" required></label><label>Where did it happen?<input name="location" maxlength="240"></label><label>Tell us what you know<textarea name="statement" maxlength="4000" rows="5" required></textarea></label>
   <label>Display name (optional)<input name="display_label" maxlength="120"></label><label>Attach a photo or PDF (optional)<input name="attachment" type="file" accept="image/jpeg,image/png,application/pdf"></label><button type="button" data-action="choose-file">Choose from WebOS Files</button><span data-role="picked-file"></span><button type="submit">Send report</button></form></section>
+  ${!guest?'<section><h2>Your reports</h2><button type="button" data-action="my-intakes">Refresh my reports</button><div data-role="my-intakes"></div></section>':""}
   <section><h2>Check a receipt</h2><form data-action="lookup"><label>Intake ID<input name="intake" required></label><label>Private receipt code<input name="receipt_code" autocomplete="off" required></label><button type="submit">Check status</button></form></section>
   <section data-role="receipt-view" hidden></section>`;
   const status = root.querySelector('[data-role="status"]');
@@ -87,6 +88,18 @@ export function mount(host) {
     } catch(error) { status.textContent=error.message; }
   });
   root.addEventListener("click", async (event)=>{
+    if(event.target.closest('[data-action="my-intakes"]')) {
+      try {
+        const rows=await request("my-intakes");
+        const list=form('[data-role="my-intakes"]');
+        list.innerHTML=rows.length?rows.map((row)=>`<article><p><strong>${esc(row.title)}</strong> · ${esc(row.state)} · ${esc(row.submitted_at)}</p><button type="button" data-open-intake="${esc(row.id)}" data-exercise="${esc(row.exercise)}">Open receipt</button></article>`).join(""):"<p>No reports submitted from this account.</p>";
+      } catch(error) { status.textContent=error.message; }
+    }
+    const open=event.target.closest('[data-open-intake]');
+    if(open) {
+      try { const row=await request("receipt",{exercise:open.dataset.exercise,intake:open.dataset.openIntake}); renderReceipt(row,null,open.dataset.exercise); status.textContent="Receipt updated."; }
+      catch(error) { status.textContent=error.message; }
+    }
     if(event.target.closest('[data-action="choose-file"]')) {
       try {
         if(guest) { status.textContent="Use the attachment picker in the report form."; return; }
