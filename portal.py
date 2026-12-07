@@ -77,6 +77,7 @@ def _read_receipt(cur, exercise, intake):
     if not row: raise PortalNotFound("Intake was not found")
     result = dict(zip(("id","call","display_label","submitted_at","title","location","statement","source","state"), row))
     result["id"] = str(result["id"])
+    result["exercise"] = str(exercise)
     for key in ("display_label","title","location","statement","source","state"):
         result[key] = _dbtext(result[key])
     for key in ("submitted_at",):
