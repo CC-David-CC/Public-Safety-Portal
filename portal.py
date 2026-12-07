@@ -16,6 +16,9 @@ class PortalNotFound(PortalError):
 class PortalConflict(PortalError):
     status = 409
 
+def _dbtext(value):
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
 def _hash(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 def _text(obj, key, limit, required=False):
@@ -61,7 +64,7 @@ def _authorize(cur, exercise, intake, subject, code=None):
     cur.execute("SELECT recipient FROM police.intake WHERE exercise=%s AND id=%s", (exercise, intake))
     row = cur.fetchone()
     if not row: raise PortalNotFound("Intake was not found")
-    if subject and row[0] == subject: return
+    if subject and _dbtext(row[0]) == subject: return
     if not code or not TOKEN_RE.fullmatch(code): raise PortalForbidden("Receipt code required")
     cur.execute("SELECT token_sha256 FROM portal.receipt WHERE exercise=%s AND intake=%s", (exercise, intake))
     token_row = cur.fetchone()
@@ -73,29 +76,32 @@ def _read_receipt(cur, exercise, intake):
     row = cur.fetchone()
     if not row: raise PortalNotFound("Intake was not found")
     result = dict(zip(("id","call","display_label","submitted_at","title","location","statement","source","state"), row))
+    result["id"] = str(result["id"])
+    for key in ("display_label","title","location","statement","source","state"):
+        result[key] = _dbtext(result[key])
     for key in ("submitted_at",):
         if result[key] is not None: result[key] = result[key].isoformat()
     cur.execute("SELECT id,body,sent_at FROM portal.followup WHERE exercise=%s AND intake=%s ORDER BY sent_at", (exercise,intake))
-    result["followups"] = [dict(id=str(r[0]),body=r[1],sent_at=r[2].isoformat()) for r in cur.fetchall()]
+    result["followups"] = [dict(id=str(r[0]),body=_dbtext(r[1]),sent_at=r[2].isoformat()) for r in cur.fetchall()]
     cur.execute("""SELECT r.id,r.revision,r.at,r.public_text
       FROM police.intake i JOIN police.release_draft d ON (d.exercise,d.intake)=(i.exercise,i.id)
       JOIN police.release_recipient l ON (l.exercise,l.report,l.draft)=(d.exercise,d.report,d.id)
       JOIN police.release r ON (r.exercise,r.report,r.id)=(l.exercise,l.report,l.release)
       WHERE i.exercise=%s AND i.id=%s AND i.state='accepted' ORDER BY r.at DESC LIMIT 1""", (exercise,intake))
     pub = cur.fetchone()
-    result["release"] = (dict(id=str(pub[0]),revision=pub[1],at=pub[2].isoformat(),public_text=pub[3]) if pub else None)
+    result["release"] = (dict(id=str(pub[0]),revision=pub[1],at=pub[2].isoformat(),public_text=_dbtext(pub[3])) if pub else None)
     return result
 
 def portal(db, subject, operation, request):
     """Execute one gateway operation. `db` is a DB-API connection; subject comes from gateway auth."""
     if not isinstance(request, dict): raise PortalError("Request must be an object")
     subject = subject if isinstance(subject, str) and subject else None
-    with db:
+    with db.transaction():
       with db.cursor(row_factory=tuple_row) as cur:
         if operation == "destinations":
             cur.execute("""SELECT d.exercise,d.slug,d.label,a.mode FROM portal.destination d JOIN police.agency a USING(exercise)
               WHERE d.enabled AND NOT EXISTS (SELECT 1 FROM portal.producer p WHERE p.exercise=d.exercise AND p.source=d.slug) ORDER BY a.mode,d.label""")
-            return [dict(exercise=str(r[0]),slug=r[1],label=r[2],mode=r[3]) for r in cur.fetchall()]
+            return [dict(exercise=str(r[0]),slug=_dbtext(r[1]),label=_dbtext(r[2]),mode=_dbtext(r[3])) for r in cur.fetchall()]
         if operation == "submit":
             exercise, destination = _uuid(request,"exercise"), _text(request,"destination",40,True)
             source = "resident"
@@ -166,12 +172,12 @@ def ingest_producer(db, bearer, request):
     source=_text(request,"source",40,True); event_key=_text(request,"event_key",160,True)
     title,location,statement=_text(request,"title",160,True),_text(request,"location",240),_text(request,"statement",4000,True)
     mutation=_uuid(request,"mutation") if request.get("mutation") else None
-    with db:
+    with db.transaction():
       with db.cursor(row_factory=tuple_row) as cur:
         cur.execute("SELECT exercise,source FROM portal.producer WHERE secret_sha256=%s AND source=%s AND enabled",(_hash(bearer.encode()),source))
         producer=cur.fetchone()
         if not producer: raise PortalForbidden("Invalid producer credential")
-        exercise,source=str(producer[0]),producer[1]
+        exercise,source=str(producer[0]),_dbtext(producer[1])
         digest=_json_digest({"exercise":exercise,"source":source,"event_key":event_key,"title":title,"location":location,"statement":statement})
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f"producer:{exercise}:{source}:{event_key}",))
         cur.execute("SELECT intake,payload_sha256 FROM portal.producer_event WHERE exercise=%s AND source=%s AND event_key=%s",(exercise,source,event_key))
