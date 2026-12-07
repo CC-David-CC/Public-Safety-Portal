@@ -5,6 +5,8 @@ const code = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
 const b64 = (bytes) => { let out=""; for(let i=0;i<bytes.length;i+=0x8000) out += String.fromCharCode(...bytes.subarray(i,i+0x8000)); return btoa(out); };
 
 export function mount(host) {
+  const guest = host.session?.()?.public?.kind !== "registered";
+  const owner = guest ? null : host.session()?.public?.sub;
   const root = document.createElement("main");
   root.className = "window-content public-safety-portal";
   root.innerHTML = `<header><p class="eyebrow">PUBLIC SAFETY</p><h1>Community report</h1><p>Send information to a participating public safety team. Your receipt code is private; save it to check for updates.</p></header>
@@ -20,8 +22,6 @@ export function mount(host) {
   const form = (selector) => root.querySelector(selector);
   const controller = new AbortController();
   let disposed = false, picked = null, fileContext = null;
-  const guest = host.session?.()?.public?.kind !== "registered";
-  const owner = guest ? null : host.session()?.public?.sub;
   async function request(operation, fields={}) {
     let result;
     if (!guest) {
@@ -75,9 +75,8 @@ export function mount(host) {
         if(guest) sessionStorage.removeItem(mutationKey);
         f.reset(); picked=null; form('[data-role="picked-file"]').textContent="";
       } else if(f.dataset.action==="lookup") {
-        const exercise=destination.value.split("|")[0];
-        const result=await request("receipt",{exercise,intake:f.elements.intake.value,receipt_code:f.elements.receipt_code.value});
-        renderReceipt(result,f.elements.receipt_code.value,exercise); status.textContent="Receipt updated.";
+        const result=await request("receipt",{intake:f.elements.intake.value,receipt_code:f.elements.receipt_code.value});
+        renderReceipt(result,f.elements.receipt_code.value,result.exercise); status.textContent="Receipt updated.";
       } else if(f.dataset.action==="follow-up") {
         const view=form('[data-role="receipt-view"]');
         const result=await request("follow-up",{exercise:view.dataset.exercise,intake:view.dataset.intake,receipt_code:view.dataset.code,body:f.elements.body.value,mutation:uuid()});

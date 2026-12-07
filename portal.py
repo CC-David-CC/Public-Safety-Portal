@@ -9,7 +9,7 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
 
 class PortalError(ValueError):
     status = 400
-class PortalForbidden(PortalError):
+class PortalForbidden(PortalError, PermissionError):
     status = 403
 class PortalNotFound(PortalError):
     status = 404
@@ -63,12 +63,12 @@ def _json_digest(obj):
 def _authorize(cur, exercise, intake, subject, code=None):
     cur.execute("SELECT recipient FROM police.intake WHERE exercise=%s AND id=%s", (exercise, intake))
     row = cur.fetchone()
-    if not row: raise PortalNotFound("Intake was not found")
+    if not row: raise PortalForbidden("Receipt unavailable")
     if subject and _dbtext(row[0]) == subject: return
-    if not code or not TOKEN_RE.fullmatch(code): raise PortalForbidden("Receipt code required")
+    if not code or not isinstance(code,str) or not TOKEN_RE.fullmatch(code): raise PortalForbidden("Receipt unavailable")
     cur.execute("SELECT token_sha256 FROM portal.receipt WHERE exercise=%s AND intake=%s", (exercise, intake))
     token_row = cur.fetchone()
-    if not token_row or not hmac.compare_digest(token_row[0], _hash(code.encode())): raise PortalNotFound("Intake or receipt code was not found")
+    if not token_row or not hmac.compare_digest(token_row[0], _hash(code.encode())): raise PortalForbidden("Receipt unavailable")
 
 def _read_receipt(cur, exercise, intake):
     cur.execute("""SELECT id,call,display_label,submitted_at,title,location,statement,source,state
@@ -140,7 +140,14 @@ def portal(db, subject, operation, request):
                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(exercise,intake,*attachment))
             return {"id":intake,"receipt_code":code,"replayed":False}
         if operation in ("receipt","review"):
-            exercise,intake=_uuid(request,"exercise"),_uuid(request,"intake")
+            intake=_uuid(request,"intake")
+            if request.get("exercise") is None:
+                cur.execute("SELECT exercise FROM police.intake WHERE id=%s",(intake,))
+                found=cur.fetchone()
+                if not found: raise PortalForbidden("Receipt unavailable")
+                exercise=str(found[0])
+            else:
+                exercise=_uuid(request,"exercise")
             _authorize(cur,exercise,intake,subject,request.get("receipt_code"))
             return _read_receipt(cur,exercise,intake)
         if operation == "my-intakes":

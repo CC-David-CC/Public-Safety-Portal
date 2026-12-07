@@ -17,7 +17,7 @@ CREATE TABLE police.intake (
  state text NOT NULL DEFAULT 'received' CHECK(state IN ('received','accepted','duplicate','dismissed')),
  mutation uuid NOT NULL,
  payload_sha256 bytea NOT NULL CHECK(octet_length(payload_sha256)=32),
- PRIMARY KEY(exercise,id), UNIQUE(exercise,mutation),
+ PRIMARY KEY(exercise,id), UNIQUE(id), UNIQUE(exercise,mutation),
  FOREIGN KEY(exercise,call) REFERENCES police.call(exercise,id),
  CHECK ((state IN ('accepted','duplicate')) = (call IS NOT NULL))
 );

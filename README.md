@@ -14,7 +14,7 @@ psql "$PORTAL_DSN" -v ON_ERROR_STOP=1 \
   -v police_role=police_training_app -v portal_role=portal_app -f grants.psql
 ```
 
-Apply the Portal migration after the base Records schema and before `records_ops.sql`, which adds the release workflow and references `police.intake`. Portal schema uses only `police.agency`-enrolled exercises and explicitly enabled `portal.destination` rows. Do not enroll legacy exercises. The dispatch role reads safe follow-up and attachment metadata and reviews `police.intake`; the portal role is the gateway backend. Provision a public destination with `python admin.py destination EXERCISE resident community --enable`.
+Apply the Portal migration after the base Records schema and before `records_ops.sql`, which adds the release workflow and references `police.intake`. Portal schema uses only `police.agency`-enrolled exercises and explicitly enabled `portal.destination` rows. Do not enroll legacy exercises. The Dispatch backend role reads follow-up and attachment metadata and reviews `police.intake`; column grants deny it raw attachment bytes. In the Dispatch **Provision an agency** form, explicitly check **Enable a public resident report destination** and set its label. Unchecked agencies remain private. For command-line provisioning use `publicIntake: true` and `intakeLabel` in the roster, or `python admin.py destination EXERCISE resident community --enable`.
 
 ## Gateway
 
