@@ -1,0 +1,10 @@
+-- psql -v police_role=... -v portal_role=... grants the minimum silo access.
+GRANT USAGE ON SCHEMA police, portal TO :"police_role", :"portal_role";
+GRANT SELECT,INSERT ON portal.destination,portal.receipt,portal.followup,portal.attachment,portal.producer_event TO :"portal_role";
+GRANT SELECT ON portal.producer,police.agency,police.intake,police.intake_review,police.release,police.release_recipient,police.release_draft TO :"portal_role";
+GRANT INSERT ON police.intake TO :"portal_role";
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA police,portal TO :"portal_role";
+GRANT SELECT,UPDATE(state,call) ON police.intake TO :"police_role";
+GRANT SELECT,INSERT ON police.intake_review TO :"police_role";
+GRANT SELECT ON portal.attachment,portal.followup TO :"police_role";
+GRANT SELECT,INSERT ON portal.producer_event TO :"portal_role";
